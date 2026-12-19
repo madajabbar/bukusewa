@@ -28,6 +28,11 @@ DATABASE_URL=postgres://... npm start       # http://localhost:3000
 1. Buat project Vercel dari repo ini dengan **Root Directory `app/`**.
 2. Pasang integrasi Neon (Vercel Marketplace) agar `DATABASE_URL` terisi otomatis di env produksi/preview.
 3. Opsional: isi `DONATION_URL` bila ingin tombol donasi sukarela tampil di landing.
+3b. Opsional: login Google — buat OAuth client **Web** di Google Cloud Console dengan
+   redirect URI `https://bukusewa.akusedang.online/api/auth/google/callback`, lalu isi
+   `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` di env Vercel project `bukusewa`.
+   Tanpa kedua env itu tombol Google tidak tampil dan endpoint SSO menjawab 404
+   (dorman); login email + kata sandi tetap jalan seperti biasa.
 4. Pasang domain `bukusewa.akusedang.online` di project Vercel dan buat record DNS sesuai petunjuk Vercel.
 5. Deploy; `app/vercel.json` mengarahkan `/api/*` ke Function `app/api/index.js` dan sisanya ke SPA.
 
@@ -38,12 +43,13 @@ app/
   server.js            entry lokal (npm start)
   api/index.js         entry Vercel Function (/api/*)
   vercel.json          rewrite /api/* -> Function, sisanya -> SPA
-  src/                 app factory, db (Postgres/Neon), routes, auth, logic (transaksi anti-bentrok), errors
+  src/                 app factory, db (Postgres/Neon), routes, auth, google (SSO), logic (transaksi anti-bentrok), errors
   public/              SPA vanilla JS (tanpa build step): landing, login/daftar, dashboard,
                        sewa, inventaris, pengaturan, export, nota WA
   scripts/seed.js      seed demo dev/test (menolak di produksi)
   scripts/verify.js    pengujian kontrak API terhadap database test
   scripts/verify-concurrency.js  bukti dua request berebut stok terakhir: satu lolos, satu 409
+  scripts/verify-sso.js         unit resolveUser Google SSO + state/exchange sekali pakai (DB test)
 docs/
   01-idea-candidates.md    kandidat ide berbasis keluhan masyarakat (dengan bukti/tautan)
   01b-market-signals.md    sinyal pasar 2026 + peluang/jebakan

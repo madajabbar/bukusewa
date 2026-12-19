@@ -14,7 +14,34 @@ function hashPassword(plain) {
 }
 
 function verifyPassword(plain, hash) {
+  // Google-only owners have password_hash NULL (IOFI-20261219-SSO): password
+  // login must fail exactly like wrong credentials, never throw/leak method.
+  if (!hash) return false;
   return bcrypt.compareSync(plain, hash);
+}
+
+// Starter inventory every new owner gets (contract §3.1), shared by password
+// registration and first-time Google SSO sign-in.
+const STARTER_ITEMS = [
+  ['Tenda Pesta 4x6 m', 4, 150000],
+  ['Kursi Plastik Merah', 100, 3000],
+  ['Sound System Portable 10 inch', 1, 250000],
+];
+
+// Settings row + starter items for a freshly created owner, inside the
+// caller's transaction (`exec`).
+async function seedOwnerDefaults(exec, ownerId, businessName, now) {
+  await exec.query(
+    "INSERT INTO settings (owner_id, business_name, owner_name, phone, address, bank_account, qris_note) VALUES (?, ?, '', '', '', '', '')",
+    [ownerId, businessName]
+  );
+  for (const [name, qty, price] of STARTER_ITEMS) {
+    await exec.query(
+      `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'available', NULL, ?, ?)`,
+      [ownerId, name, qty, price, now, now]
+    );
+  }
 }
 
 // `exec` lets registration create the session inside its transaction.
@@ -34,4 +61,4 @@ function ownerPublic(row) {
   return { id: row.id, email: row.email, name: row.name, business_name: row.business_name };
 }
 
-module.exports = { THIRTY_DAYS_MS, SALT_ROUNDS, hashPassword, verifyPassword, createSession, deleteSession, ownerPublic };
+module.exports = { THIRTY_DAYS_MS, SALT_ROUNDS, hashPassword, verifyPassword, createSession, deleteSession, ownerPublic, STARTER_ITEMS, seedOwnerDefaults };

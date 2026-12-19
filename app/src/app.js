@@ -14,6 +14,7 @@ const { ApiError, wrap, sendError } = require('./errors');
 const { authRequired } = require('./middleware');
 
 const authRoutes = require('./routes/auth');
+const { googleConfigured } = require('./google');
 const itemsRoutes = require('./routes/items');
 const bookingsRoutes = require('./routes/bookings');
 const dashboardRoutes = require('./routes/dashboard');
@@ -37,8 +38,9 @@ api.get('/health', wrap(async (req, res) => {
 }));
 
 // Public runtime config for the SPA: the donation button only exists when the
-// owner configured DONATION_URL (IOFI-20261219-10 irisan 3). No URL is ever
-// invented in code; an unset/invalid value means "no donation button".
+// owner configured DONATION_URL (IOFI-20261219-10 irisan 3), and the Google
+// button only when SSO env is configured (IOFI-20261219-SSO). Only a boolean
+// flag is exposed — never the client secret or any credential.
 api.get('/config', (req, res) => {
   const raw = (process.env.DONATION_URL || '').trim();
   let donationUrl = null;
@@ -48,7 +50,7 @@ api.get('/config', (req, res) => {
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') donationUrl = parsed.href;
     } catch { /* invalid env value -> no button */ }
   }
-  res.json({ donation_url: donationUrl });
+  res.json({ donation_url: donationUrl, google_sso: googleConfigured() });
 });
 
 // Public auth endpoints (register, login).
