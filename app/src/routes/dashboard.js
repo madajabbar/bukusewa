@@ -9,32 +9,30 @@ const { remainingOf } = require('../logic');
 
 const router = express.Router();
 
-router.get('/', wrap((req, res) => {
+router.get('/', wrap(async (req, res) => {
   const today = todayJakarta();
   const ownerId = req.ownerId;
 
   // Bookings active today (status='booked', start <= today <= end).
-  const todaysRows = db
-    .prepare(
-      `SELECT b.*,
-              COALESCE((SELECT SUM(amount) FROM payments p WHERE p.booking_id = b.id), 0) AS total_paid
-         FROM bookings b
-        WHERE b.owner_id = ? AND b.status = 'booked' AND b.start_date <= ? AND ? <= b.end_date
-     ORDER BY b.start_date ASC, b.id ASC`
-    )
-    .all(ownerId, today, today);
+  const todaysRows = await db.all(
+    `SELECT b.*,
+            COALESCE((SELECT SUM(amount) FROM payments p WHERE p.booking_id = b.id), 0) AS total_paid
+       FROM bookings b
+      WHERE b.owner_id = ? AND b.status = 'booked' AND b.start_date <= ? AND ? <= b.end_date
+   ORDER BY b.start_date ASC, b.id ASC`,
+    [ownerId, today, today]
+  );
 
   const itemsOut = todaysRows.reduce((sum, b) => sum + b.quantity, 0);
 
   // Unpaid: payment_status != 'lunas' AND status != 'cancelled'.
-  const unpaidRows = db
-    .prepare(
-      `SELECT b.*, 
-              COALESCE((SELECT SUM(amount) FROM payments p WHERE p.booking_id = b.id), 0) AS total_paid
-         FROM bookings b
-        WHERE b.owner_id = ? AND b.payment_status != 'lunas' AND b.status != 'cancelled'`
-    )
-    .all(ownerId);
+  const unpaidRows = await db.all(
+    `SELECT b.*,
+            COALESCE((SELECT SUM(amount) FROM payments p WHERE p.booking_id = b.id), 0) AS total_paid
+       FROM bookings b
+      WHERE b.owner_id = ? AND b.payment_status != 'lunas' AND b.status != 'cancelled'`,
+    [ownerId]
+  );
 
   const unpaid = unpaidRows
     .map((b) => ({
@@ -48,12 +46,11 @@ router.get('/', wrap((req, res) => {
 
   // Revenue: payments whose paid_at (ISO UTC) falls inside the current Jakarta calendar month.
   const { startUTC, endUTC } = monthUTCBounds(monthStartOf(today));
-  const revenueThisMonth = db
-    .prepare(
-      `SELECT COALESCE(SUM(amount), 0) AS t FROM payments
-        WHERE owner_id = ? AND paid_at >= ? AND paid_at < ?`
-    )
-    .get(ownerId, startUTC, endUTC).t;
+  const revenueThisMonth = (await db.one(
+    `SELECT COALESCE(SUM(amount), 0) AS t FROM payments
+      WHERE owner_id = ? AND paid_at >= ? AND paid_at < ?`,
+    [ownerId, startUTC, endUTC]
+  )).t;
 
   res.json({
     today,

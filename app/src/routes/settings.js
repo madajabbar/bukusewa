@@ -16,21 +16,24 @@ function settingsShape(row) {
   return out;
 }
 
-function findSettings(ownerId) {
-  let row = db.prepare('SELECT * FROM settings WHERE owner_id = ?').get(ownerId);
+async function findSettings(ownerId) {
+  let row = await db.one('SELECT * FROM settings WHERE owner_id = ?', [ownerId]);
   if (!row) {
     // Defensive: every owner gets a settings row at creation; repair if missing.
-    db.prepare("INSERT INTO settings (owner_id) VALUES (?)").run(ownerId);
-    row = db.prepare('SELECT * FROM settings WHERE owner_id = ?').get(ownerId);
+    await db.query(
+      'INSERT INTO settings (owner_id) VALUES (?) ON CONFLICT (owner_id) DO NOTHING',
+      [ownerId]
+    );
+    row = await db.one('SELECT * FROM settings WHERE owner_id = ?', [ownerId]);
   }
   return row;
 }
 
-router.get('/', wrap((req, res) => {
-  res.json(settingsShape(findSettings(req.ownerId)));
+router.get('/', wrap(async (req, res) => {
+  res.json(settingsShape(await findSettings(req.ownerId)));
 }));
 
-router.put('/', wrap((req, res) => {
+router.put('/', wrap(async (req, res) => {
   const body = req.body || {};
   const updates = {};
   for (const f of FIELDS) {
@@ -39,12 +42,12 @@ router.put('/', wrap((req, res) => {
       updates[f] = body[f];
     }
   }
-  findSettings(req.ownerId);
+  await findSettings(req.ownerId);
   if (Object.keys(updates).length > 0) {
     const sets = Object.keys(updates).map((f) => `${f} = ?`).join(', ');
-    db.prepare(`UPDATE settings SET ${sets} WHERE owner_id = ?`).run(...Object.values(updates), req.ownerId);
+    await db.query(`UPDATE settings SET ${sets} WHERE owner_id = ?`, [...Object.values(updates), req.ownerId]);
   }
-  res.json(settingsShape(db.prepare('SELECT * FROM settings WHERE owner_id = ?').get(req.ownerId)));
+  res.json(settingsShape(await db.one('SELECT * FROM settings WHERE owner_id = ?', [req.ownerId])));
 }));
 
 module.exports = router;

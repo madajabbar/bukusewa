@@ -1,6 +1,9 @@
 'use strict';
 // Endpoint verification harness — exercises every endpoint through curl (happy + error paths).
-// Usage: node scripts/verify.js   (server must be running on :3000 with a fresh seed)
+// Usage: DATABASE_URL=<test-db> node scripts/verify.js
+// (server must be running with a fresh seed in a Postgres TEST database —
+//  never production; DATABASE_URL here is only used for the expired-session
+//  probe below, against that same test database.)
 
 const { execFileSync } = require('node:child_process');
 
@@ -61,6 +64,12 @@ function addDays(dateStr, n) {
 
 console.log(`=== BukuSewa endpoint verification (today/WIB = ${D}) ===\n`);
 
+// ---------------------------------------------------------------- health + config
+let r0 = curl('GET', '/api/health');
+check('0a health 200 ok:true (database answers)', r0.status === 200 && r0.json.ok === true, r0.text.slice(0, 200));
+r0 = curl('GET', '/api/config');
+check('0b config 200 + donation_url null when DONATION_URL unset', r0.status === 200 && r0.json.donation_url === null, r0.text.slice(0, 200));
+
 // ---------------------------------------------------------------- auth: register
 let r = curl('POST', '/api/auth/register', { body: { business_name: 'Rental Cahaya Baru', email: `owner${Date.now()}@cahayabaru.id`, password: 'sandirahasia8' } });
 check('1a register 201 + token + owner shape', r.status === 201 && r.json.token && r.json.owner && r.json.owner.name === '' && r.json.owner.business_name === 'Rental Cahaya Baru', r.text.slice(0, 200));
@@ -116,18 +125,38 @@ const regEmail = (curl('POST', '/api/auth/register', { body: { business_name: 'R
 const tokenB2 = regEmail.json.token;
 
 // ---------------------------------------------------------------- expired token (30-day, §3.2)
-const Database = require('better-sqlite3');
-const dbFile = require('path').join(__dirname, '..', 'data', 'bukusewa.db');
-const dbraw = new Database(dbFile, { readonly: false });
-const old = new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString();
+// Direct Postgres probe against the TEST database (DATABASE_URL env): plant an
+// expired session for the demo owner, prove the API rejects it and deletes it.
+const { execFileSync: execSyncPg } = require('node:child_process');
+function pgProbe(mode, token) {
+  const script = `
+    const { Client } = require('pg');
+    (async () => {
+      const client = new Client({ connectionString: process.env.DATABASE_URL });
+      await client.connect();
+      if (process.env.PROBE_MODE === 'plant') {
+        const owner = await client.query("SELECT id FROM owners WHERE email = 'demo@bukusewa.id'");
+        const old = new Date(Date.now() - 31 * 24 * 3600 * 1000).toISOString();
+        await client.query('INSERT INTO sessions (token, owner_id, created_at) VALUES ($1, $2, $3)',
+          [process.env.PROBE_TOKEN, owner.rows[0].id, old]);
+        console.log('planted');
+      } else {
+        const res = await client.query('SELECT COUNT(*)::int AS n FROM sessions WHERE token = $1',
+          [process.env.PROBE_TOKEN]);
+        console.log(res.rows[0].n);
+      }
+      await client.end();
+    })().catch((e) => { console.error(e.message); process.exit(1); });`;
+  return execSyncPg('node', ['-e', script], {
+    encoding: 'utf8',
+    env: { ...process.env, PROBE_MODE: mode, PROBE_TOKEN: token },
+  }).trim();
+}
 const expToken = 'expired'.repeat(5);
-dbraw.prepare('INSERT INTO sessions (token, owner_id, created_at) VALUES (?, 1, ?)').run(expToken, old);
-dbraw.close();
+pgProbe('plant', expToken);
 r = curl('GET', '/api/items', { token: expToken });
 check('4a 30-day expired token -> 401 UNAUTHORIZED', r.status === 401 && r.json.error.code === 'UNAUTHORIZED', r.text.slice(0, 200));
-const dbraw2 = new Database(dbFile, { readonly: true });
-const gone = dbraw2.prepare('SELECT COUNT(*) n FROM sessions WHERE token = ?').get(expToken).n;
-dbraw2.close();
+const gone = Number(pgProbe('count', expToken));
 check('4b expired session row deleted on access', gone === 0, `rows=${gone}`);
 
 // ---------------------------------------------------------------- items
@@ -181,8 +210,12 @@ check('8d deleted item gone from list', r.json.items.length === 0, r.text.slice(
 // ---------------------------------------------------------------- dashboard (seed-only state)
 r = curl('GET', '/api/dashboard', { token: tokenA });
 check('9a dashboard 200 + today (WIB)', r.status === 200 && r.json.today === D, JSON.stringify(r.json).slice(0, 120));
+// Seed payments land on D, D-5 and D-4; only those inside D's Jakarta month
+// count as revenue, so the expectation depends on the day of the month.
+const dayOfMonth = Number(D.slice(8, 10));
+const expectedRevenue = 300000 + (dayOfMonth >= 6 ? 150000 : 0) + (dayOfMonth >= 5 ? 150000 : 0);
 eq('9b dashboard stats (seed state)', r.json.stats, {
-  bookings_today: 1, items_out: 2, unpaid_count: 3, unpaid_total_remaining: 750000, revenue_this_month: 300000,
+  bookings_today: 1, items_out: 2, unpaid_count: 3, unpaid_total_remaining: 750000, revenue_this_month: expectedRevenue,
 });
 check('9c todays_bookings = booking 1 (Ibu Sari, remaining 300000)', r.json.todays_bookings.length === 1 && r.json.todays_bookings[0].id === 1 && r.json.todays_bookings[0].remaining === 300000, r.text.slice(0, 300));
 check('9d unpaid_bookings sorted remaining DESC', JSON.stringify(r.json.unpaid_bookings.map((u) => u.remaining)) === '[300000,250000,200000]', JSON.stringify(r.json.unpaid_bookings.map((u) => u.remaining)));

@@ -9,30 +9,28 @@ const { todayJakarta, nowISO } = require('../tz');
 
 const router = express.Router();
 
-router.get('/', wrap((req, res) => {
+router.get('/', wrap(async (req, res) => {
   const ownerId = req.ownerId;
 
-  const owner = db
-    .prepare('SELECT id, email, name, business_name, created_at FROM owners WHERE id = ?')
-    .get(ownerId); // password_hash deliberately excluded
-  const settings = db
-    .prepare(
-      'SELECT business_name, owner_name, phone, address, bank_account, qris_note FROM settings WHERE owner_id = ?'
-    )
-    .get(ownerId) || {
+  const owner = await db.one(
+    'SELECT id, email, name, business_name, created_at FROM owners WHERE id = ?',
+    [ownerId]
+  ); // password_hash deliberately excluded
+  const settings = (await db.one(
+    'SELECT business_name, owner_name, phone, address, bank_account, qris_note FROM settings WHERE owner_id = ?',
+    [ownerId]
+  )) || {
     business_name: '', owner_name: '', phone: '', address: '', bank_account: '', qris_note: '',
   };
-  const items = db
-    .prepare(
-      'SELECT id, name, quantity_total, price_per_day, status, notes FROM items WHERE owner_id = ? ORDER BY id ASC'
-    )
-    .all(ownerId);
-  const bookings = db
-    .prepare('SELECT * FROM bookings WHERE owner_id = ? ORDER BY id ASC')
-    .all(ownerId);
-  const paymentsAll = db
-    .prepare('SELECT id, booking_id, amount, method, note, paid_at FROM payments WHERE owner_id = ? ORDER BY id ASC')
-    .all(ownerId);
+  const items = await db.all(
+    'SELECT id, name, quantity_total, price_per_day, status, notes FROM items WHERE owner_id = ? ORDER BY id ASC',
+    [ownerId]
+  );
+  const bookings = await db.all('SELECT * FROM bookings WHERE owner_id = ? ORDER BY id ASC', [ownerId]);
+  const paymentsAll = await db.all(
+    'SELECT id, booking_id, amount, method, note, paid_at FROM payments WHERE owner_id = ? ORDER BY id ASC',
+    [ownerId]
+  );
 
   const today = todayJakarta();
   const paymentsByBooking = new Map();

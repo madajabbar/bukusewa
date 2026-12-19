@@ -1,6 +1,8 @@
 'use strict';
 // Domain logic: availability/conflict rule (§5), item status recompute (§4), payment status recompute (§4).
-// All functions are synchronous (better-sqlite3) so callers can wrap them in db.transaction().
+// All functions are async (Postgres). Pass the transaction executor as the
+// first argument so reads/writes join the caller's transaction; the pool
+// executor is the default for read-only callers.
 
 const { db } = require('./db');
 const { todayJakarta, nowISO } = require('./tz');
@@ -18,9 +20,11 @@ function rangesOverlap(s1, e1, s2, e2) {
 // `item` must be an items row. Returns:
 //   { available: true,  available_quantity, conflicts: [] }
 //   { available: false, available_quantity, conflicts: [...], reason: 'maintenance' | 'insufficient_stock' | 'conflict' }
-// NOTE: performs reads only — the caller (POST/PUT booking) is responsible for running it
-// inside the same db.transaction() as the INSERT/UPDATE (contract §5 BINDING).
-function checkAvailability({ ownerId, item, startDate, endDate, quantity, excludeBookingId }) {
+// NOTE: performs reads only — the caller (POST/PUT booking) is responsible for
+// running it inside the same transaction as the INSERT/UPDATE, after locking
+// the item row (SELECT ... FOR UPDATE), so two concurrent requests for the
+// last unit cannot both pass (contract §5 BINDING, IOFI-20261219-10).
+async function checkAvailability(exec, { ownerId, item, startDate, endDate, quantity, excludeBookingId }) {
   // 1. maintenance blocks everything, regardless of dates (§4).
   if (item.status === 'maintenance') {
     return { available: false, available_quantity: 0, conflicts: [], reason: 'maintenance' };
@@ -31,14 +35,13 @@ function checkAvailability({ ownerId, item, startDate, endDate, quantity, exclud
   }
 
   // Active bookings of this owner for this item (booked only; overdue is derived from booked).
-  const actives = db
-    .prepare(
-      `SELECT id, customer_name, start_date, end_date, quantity
-         FROM bookings
-        WHERE owner_id = ? AND item_id = ? AND status = 'booked' AND id != ?
-     ORDER BY start_date ASC, id ASC`
-    )
-    .all(ownerId, item.id, excludeBookingId == null ? -1 : excludeBookingId);
+  const actives = await exec.all(
+    `SELECT id, customer_name, start_date, end_date, quantity
+       FROM bookings
+      WHERE owner_id = ? AND item_id = ? AND status = 'booked' AND id != ?
+   ORDER BY start_date ASC, id ASC`,
+    [ownerId, item.id, excludeBookingId == null ? -1 : excludeBookingId]
+  );
 
   const overlapping = actives.filter((b) => rangesOverlap(startDate, endDate, b.start_date, b.end_date));
 
@@ -107,30 +110,33 @@ function assertBookable(result) {
 
 // Server-maintained item status (§4): maintenance always wins and is never auto-overwritten;
 // otherwise rented_out iff some booked booking covers today (Asia/Jakarta), else available.
-const recomputeItemStatusStmt = db.prepare(
-  `UPDATE items SET status = ?, updated_at = ? WHERE id = ? AND status != 'maintenance'`
-);
-const activeCoverageStmt = db.prepare(
-  `SELECT COUNT(*) AS n FROM bookings
-    WHERE owner_id = ? AND item_id = ? AND status = 'booked' AND start_date <= ? AND ? <= end_date`
-);
-
-function recomputeItemStatus(ownerId, itemId, today = todayJakarta()) {
-  const covered = activeCoverageStmt.get(ownerId, itemId, today, today).n > 0;
-  recomputeItemStatusStmt.run(covered ? 'rented_out' : 'available', nowISO(), itemId);
+async function recomputeItemStatus(exec, ownerId, itemId, today = todayJakarta()) {
+  const row = await exec.one(
+    `SELECT COUNT(*) AS n FROM bookings
+      WHERE owner_id = ? AND item_id = ? AND status = 'booked' AND start_date <= ? AND ? <= end_date`,
+    [ownerId, itemId, today, today]
+  );
+  const covered = row.n > 0;
+  await exec.query(
+    `UPDATE items SET status = ?, updated_at = ? WHERE id = ? AND status != 'maintenance'`,
+    [covered ? 'rented_out' : 'available', nowISO(), itemId]
+  );
 }
 
 // ---------------------------------------------------------------- payment status
 
-const sumPaidStmt = db.prepare('SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE booking_id = ?');
-const updatePaymentStatusStmt = db.prepare('UPDATE bookings SET payment_status = ?, updated_at = ? WHERE id = ?');
-
 // Recompute rule (§4): total_paid >= total_price -> lunas; > 0 -> dp; = 0 -> belum_bayar.
 // Returns the new total_paid.
-function recomputePaymentStatus(booking) {
-  const totalPaid = sumPaidStmt.get(booking.id).t;
+async function recomputePaymentStatus(exec, booking) {
+  const row = await exec.one(
+    'SELECT COALESCE(SUM(amount), 0) AS t FROM payments WHERE booking_id = ?',
+    [booking.id]
+  );
+  const totalPaid = row.t;
   const paymentStatus = totalPaid >= booking.total_price ? 'lunas' : totalPaid > 0 ? 'dp' : 'belum_bayar';
-  updatePaymentStatusStmt.run(paymentStatus, nowISO(), booking.id);
+  await exec.query('UPDATE bookings SET payment_status = ?, updated_at = ? WHERE id = ?', [
+    paymentStatus, nowISO(), booking.id,
+  ]);
   return totalPaid;
 }
 

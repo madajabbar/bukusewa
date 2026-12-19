@@ -24,7 +24,7 @@ export async function landingView(root) {
       <span class="kicker">Untuk pemilik rental barang</span>
       <h1><span class="tagline">Dari buku tulis ke buku sewa.</span></h1>
       <p class="sub">Sabtu sore, dua pelanggan mengejar tenda yang sama. Buku tulis membuat kamu memilih salah satu — dan kehilangan uangnya.
-      BukuSewa <b style="color:#fff">menolak booking bentrok sebelum terjadi</b>. Satu penjualan akhir pekan yang tidak hangus sudah menutup biaya setahun.</p>
+      BukuSewa <b style="color:#fff">menolak booking bentrok sebelum terjadi</b>. Gratis dipakai, donasi kalau terbantu.</p>
       <a class="btn btn-accent" href="#/login">Coba Sekarang</a>
       <p class="hero-note">Cukup dari HP &middot; tanpa install &middot; langsung dapat 3 barang contoh</p>
     </header>
@@ -52,34 +52,24 @@ export async function landingView(root) {
     </section>
 
     <section class="land-section">
-      <h2>Harga jujur, tanpa jebakan</h2>
-      <p class="section-sub">Lebih murah dari satu tenda yang terbooking ganda di hari Minggu.</p>
+      <h2>Gratis dipakai, donasi kalau terbantu</h2>
+      <p class="section-sub">Tidak ada biaya langganan dan tidak ada fitur yang dikunci. Kalau BukuSewa membantu usahamu, kamu boleh berdonasi sukarela — seikhlasnya, kapan saja.</p>
       <div class="pricing">
-        <div class="card price-card">
-          <div class="price-amount">Rp99.000<span> /bulan</span></div>
-          <div class="price-per">bayar bulanan, bebas berhenti</div>
+        <div class="card price-card featured">
+          <span class="price-flag">Semua fitur, tanpa batas item</span>
+          <div class="price-amount">Gratis<span> dipakai</span></div>
+          <div class="price-per">donasi sukarela kalau terbantu</div>
           <ul>
             <li>${CHECK} Booking anti-bentrok &amp; kalender sewa</li>
-            <li>${CHECK} Inventaris tanpa batas item</li>
+            <li>${CHECK} Inventaris tanpa batas item &amp; tanpa batas booking</li>
             <li>${CHECK} Catat DP, tagihan &amp; kirim via WhatsApp</li>
-            <li>${CHECK} Backup otomatis setiap hari</li>
-          </ul>
-          <a class="btn btn-outline btn-block" href="#/login">Mulai Bulanan</a>
-        </div>
-        <div class="card price-card featured">
-          <span class="price-flag">Paling hemat — setara Rp83.000/bln</span>
-          <div class="price-amount">Rp999.000<span> /tahun</span></div>
-          <div class="price-per">hemat 2 bulan dibanding bulanan</div>
-          <ul>
-            <li>${CHECK} Semua fitur paket bulanan</li>
-            <li>${CHECK} Tanpa batas item &amp; tanpa batas booking</li>
             <li>${CHECK} Unduh data kamu kapan saja (JSON)</li>
-            <li>${CHECK} Dukungan Bahasa Indonesia</li>
           </ul>
-          <a class="btn btn-accent btn-block" href="#/login">Coba Sekarang</a>
+          <a class="btn btn-accent btn-block" href="#/login">Mulai Gratis</a>
+          <div data-donation-slot></div>
         </div>
       </div>
-      <p class="selfhost-note"><b>Suka utak-atik sendiri?</b> BukuSewa bisa di-<i>self-host</i> gratis di servermu sendiri — datamu tetap 100% milikmu. Paket cloud di atas untuk kamu yang mau praktis.</p>
+      <p class="selfhost-note"><b>Suka utak-atik sendiri?</b> BukuSewa juga bisa di-<i>self-host</i> di servermu sendiri — datamu tetap 100% milikmu.</p>
     </section>
 
     <section class="land-section faq">
@@ -95,15 +85,15 @@ export async function landingView(root) {
       </details>
       <details>
         <summary>Apakah data usaha saya aman?</summary>
-        <div class="faq-body">Data setiap usaha terpisah mutlak, dan server membuat salinan cadangan otomatis setiap hari. Kamu juga bisa mengunduh seluruh datamu (barang, sewa, pembayaran) sebagai file JSON kapan saja — datamu milikmu.</div>
+        <div class="faq-body">Data setiap usaha terpisah mutlak. Kamu juga bisa mengunduh seluruh datamu (barang, sewa, pembayaran) sebagai file JSON kapan saja — datamu milikmu.</div>
       </details>
       <details>
         <summary>Saya tidak biasa aplikasi. Apakah susah?</summary>
         <div class="faq-body">BukuSewa dibuat untuk pemilik rental, bukan untuk orang IT. Semua dalam Bahasa Indonesia, tombol besar, dan saat mendaftar kamu langsung mendapat 3 barang contoh untuk dicoba — tanpa pelatihan.</div>
       </details>
       <details>
-        <summary>Apakah ada paket gratis?</summary>
-        <div class="faq-body">Paket cloud selalu berbayar agar layanan tetap terjaga. Kalau mau tanpa biaya langganan, kamu bisa memasang BukuSewa sendiri di servermu (self-host, gratis) — fiturnya sama.</div>
+        <summary>Apakah BukuSewa gratis?</summary>
+        <div class="faq-body">Ya — gratis dipakai, donasi kalau terbantu. Semua fitur terbuka tanpa batas item dan tanpa batas booking. Donasi bersifat sukarela dan tidak membuka fitur apa pun, karena memang tidak ada yang dikunci.</div>
       </details>
     </section>
 
@@ -116,7 +106,22 @@ export async function landingView(root) {
     <footer class="land-footer">
       <div><a class="brand" href="#/">${brandMark()}BukuSewa</a></div>
       <p>Dari buku tulis ke buku sewa. &copy; 2026 BukuSewa.</p>
-      <p class="small">Datamu milikmu &middot; backup harian otomatis &middot; tanpa batas item</p>
+      <p class="small">Datamu milikmu &middot; gratis dipakai, donasi kalau terbantu &middot; tanpa batas item</p>
     </footer>
   </div>`;
+
+  // Tombol donasi hanya tampil bila pemilik mengonfigurasi DONATION_URL
+  // (diumumkan lewat GET /api/config). Tanpa konfigurasi, tidak ada tombol.
+  try {
+    const res = await fetch('/api/config');
+    if (res.ok) {
+      const cfg = await res.json();
+      if (cfg && cfg.donation_url) {
+        const slot = root.querySelector('[data-donation-slot]');
+        if (slot) {
+          slot.innerHTML = `<a class="btn btn-outline btn-block" href="${cfg.donation_url}" target="_blank" rel="noopener noreferrer" style="margin-top:10px">Donasi Sukarela</a>`;
+        }
+      }
+    }
+  } catch { /* landing tetap utuh tanpa tombol donasi */ }
 }

@@ -2,12 +2,11 @@
 // POST /api/auth/register, /api/auth/login, /api/auth/logout (contract §6.1–6.3).
 
 const express = require('express');
-const { db } = require('../db');
+const { db, tx } = require('../db');
 const { ApiError, wrap } = require('../errors');
 const { hashPassword, verifyPassword, createSession, deleteSession, ownerPublic } = require('../auth');
 const { authRequired, createRateLimiter, LOGIN_WINDOW_MS, LOGIN_MAX_ATTEMPTS, rateLimitError } = require('../middleware');
 const { validationError, requireNonEmptyString, isEmail } = require('../validate');
-const { seedDatabase } = require('../seedData');
 const { nowISO } = require('../tz');
 
 const router = express.Router();
@@ -24,7 +23,7 @@ const STARTER_ITEMS = [
 ];
 
 // ------------------------------------------------------------- 6.1 register
-router.post('/register', wrap((req, res) => {
+router.post('/register', wrap(async (req, res) => {
   if (!registerLimiter(req).allowed) throw rateLimitError();
 
   const body = req.body || {};
@@ -36,34 +35,46 @@ router.post('/register', wrap((req, res) => {
     throw validationError('password must be at least 8 characters');
   }
 
-  const existing = db.prepare('SELECT id FROM owners WHERE email = ?').get(email);
+  const existing = await db.one('SELECT id FROM owners WHERE email = ?', [email]);
   if (existing) throw new ApiError(409, 'EMAIL_TAKEN', 'Email already registered');
 
   // One transaction: owner + settings + exactly 3 starter items (contract §3.1, §8.2e).
   const passwordHash = hashPassword(password); // hash before opening the transaction
-  const created = db.transaction(() => {
-    const now = nowISO();
-    const ownerId = db
-      .prepare('INSERT INTO owners (email, password_hash, name, business_name, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(email, passwordHash, '', businessName, now).lastInsertRowid;
-    db.prepare(
-      'INSERT INTO settings (owner_id, business_name, owner_name, phone, address, bank_account, qris_note) VALUES (?, ?, \'\', \'\', \'\', \'\', \'\')'
-    ).run(ownerId, businessName);
-    const insertItem = db.prepare(
-      `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'available', NULL, ?, ?)`
-    );
-    for (const [name, qty, price] of STARTER_ITEMS) insertItem.run(ownerId, name, qty, price, now, now);
-    const owner = db.prepare('SELECT * FROM owners WHERE id = ?').get(ownerId);
-    const token = createSession(ownerId);
-    return { token, owner };
-  })();
+  let created;
+  try {
+    created = await tx(async (exec) => {
+      const now = nowISO();
+      const ownerRow = await exec.one(
+        'INSERT INTO owners (email, password_hash, name, business_name, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id',
+        [email, passwordHash, '', businessName, now]
+      );
+      const ownerId = ownerRow.id;
+      await exec.query(
+        "INSERT INTO settings (owner_id, business_name, owner_name, phone, address, bank_account, qris_note) VALUES (?, ?, '', '', '', '', '')",
+        [ownerId, businessName]
+      );
+      for (const [name, qty, price] of STARTER_ITEMS) {
+        await exec.query(
+          `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
+           VALUES (?, ?, ?, ?, 'available', NULL, ?, ?)`,
+          [ownerId, name, qty, price, now, now]
+        );
+      }
+      const owner = await exec.one('SELECT * FROM owners WHERE id = ?', [ownerId]);
+      const token = await createSession(ownerId, exec);
+      return { token, owner };
+    });
+  } catch (err) {
+    // Concurrent registration with the same email: unique constraint -> same 409.
+    if (err && err.code === '23505') throw new ApiError(409, 'EMAIL_TAKEN', 'Email already registered');
+    throw err;
+  }
 
   res.status(201).json({ token: created.token, owner: ownerPublic(created.owner) });
 }));
 
 // --------------------------------------------------------------- 6.2 login
-router.post('/login', wrap((req, res) => {
+router.post('/login', wrap(async (req, res) => {
   if (!loginLimiter(req).allowed) throw rateLimitError();
 
   const body = req.body || {};
@@ -71,17 +82,17 @@ router.post('/login', wrap((req, res) => {
     throw validationError('email and password are required');
   }
   const email = body.email.trim().toLowerCase();
-  const owner = db.prepare('SELECT * FROM owners WHERE email = ?').get(email);
+  const owner = await db.one('SELECT * FROM owners WHERE email = ?', [email]);
   if (!owner || !verifyPassword(body.password, owner.password_hash)) {
     throw new ApiError(401, 'INVALID_CREDENTIALS', 'Wrong email or password');
   }
-  const token = createSession(owner.id);
+  const token = await createSession(owner.id);
   res.json({ token, owner: ownerPublic(owner) });
 }));
 
 // -------------------------------------------------------------- 6.3 logout
-router.post('/logout', authRequired, wrap((req, res) => {
-  deleteSession(req.token); // idempotent success
+router.post('/logout', authRequired, wrap(async (req, res) => {
+  await deleteSession(req.token); // idempotent success
   res.json({ ok: true });
 }));
 

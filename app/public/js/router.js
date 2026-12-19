@@ -105,7 +105,7 @@ function buildShell(root, path) {
       h('span', { html: LOGO_SVG.replace('{S}', '30') }), 'BukuSewa'),
     owner && owner.business_name ? h('div', { class: 'biz-name' }, owner.business_name) : null,
     navLinks('side', 20),
-    h('div', { class: 'side-note' }, 'Datamu milikmu — dibackup otomatis setiap hari.'),
+    h('div', { class: 'side-note' }, 'Datamu milikmu — gratis dipakai, donasi kalau terbantu.'),
   );
 
   const inner = h('div', { class: 'main-inner' });

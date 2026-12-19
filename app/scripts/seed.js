@@ -1,49 +1,67 @@
 'use strict';
-// Seed script — `npm run seed` (creates the exact demo dataset of contract §7 when the DB
-// is empty) and `npm run seed -- --reset` (wipes the DB files and reseeds fresh).
-// NOTE: --reset deletes the DB files BEFORE requiring src/db.js — on Windows an open
-// better-sqlite3 handle makes unlink fail with EBUSY.
+// Seed script — `npm run seed` creates the exact demo dataset of contract §7
+// when the database is empty. Dev/test ONLY (IOFI-20261219-10): it refuses to
+// run in production, and production never auto-seeds.
+//
+// `npm run seed -- --reset` empties a *test* database and reseeds. Because
+// deleting rows is destructive, --reset additionally requires the explicit
+// confirmation env BUKUSEWA_SEED_RESET_CONFIRM=reset-test-db, and still
+// refuses in production. Point DATABASE_URL at a disposable test database
+// (e.g. a Neon test branch) before using it.
 
-const fs = require('node:fs');
-const path = require('node:path');
-
-const RESET = process.argv.includes('--reset');
-const DATA_DIR = path.join(__dirname, '..', 'data');
-const DB_PATH = path.join(DATA_DIR, 'bukusewa.db');
-
-function die(msg) {
-  console.error(`[seed] ERROR: ${msg}`);
-  process.exit(1);
-}
-
-if (RESET) {
-  console.log('[seed] --reset: deleting existing database files...');
-  for (const suffix of ['', '-wal', '-shm']) {
-    const file = DB_PATH + suffix;
-    if (fs.existsSync(file)) {
-      try {
-        fs.unlinkSync(file);
-        console.log(`[seed] deleted ${path.relative(process.cwd(), file)}`);
-      } catch (err) {
-        die(`cannot delete ${file} (${err.code}). Stop the running server first (it holds the DB open).`);
-      }
-    }
-  }
-}
-
-// Requiring src/db.js (via src/seedData.js) opens the SQLite connection — only after deletion.
+const { db, tx, pool } = require('../src/db');
 const { seedDatabase, ownerCount, DEMO_EMAIL, DEMO_PASSWORD } = require('../src/seedData');
 
-if (RESET) {
-  seedDatabase();
-  console.log(`[seed] fresh demo dataset created (D = ${new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta' }).format(new Date())})`);
-} else if (ownerCount() > 0) {
-  console.log('[seed] database already contains data — nothing to do.');
-  console.log('[seed] use `npm run seed -- --reset` to wipe and reseed.');
-  process.exit(0);
-} else {
-  const info = seedDatabase();
-  console.log(`[seed] demo dataset created (D = ${info.today})`);
+const RESET = process.argv.includes('--reset');
+
+function isProduction() {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL);
 }
 
-console.log(`[seed] demo login: ${DEMO_EMAIL} / ${DEMO_PASSWORD} (local dev/testing only — never show in the UI)`);
+async function main() {
+  if (isProduction()) {
+    console.error('[seed] ERROR: seed demo menolak jalan di produksi.');
+    process.exit(1);
+  }
+
+  if (RESET) {
+    if (process.env.BUKUSEWA_SEED_RESET_CONFIRM !== 'reset-test-db') {
+      console.error(
+        '[seed] ERROR: --reset menghapus isi database test. Set ' +
+          'BUKUSEWA_SEED_RESET_CONFIRM=reset-test-db dan pastikan DATABASE_URL ' +
+          'menunjuk database test sekali pakai, bukan produksi.'
+      );
+      process.exit(1);
+    }
+    console.log('[seed] --reset: mengosongkan database test...');
+    await tx(async (exec) => {
+      // FK order: children first. Test database only (guarded above).
+      for (const table of ['payments', 'bookings', 'sessions', 'settings', 'items', 'owners']) {
+        await exec.query(`DELETE FROM ${table}`);
+      }
+      // Restart identities so the demo dataset gets the contract §7 ids again.
+      for (const table of ['owners', 'items', 'bookings', 'payments', 'settings']) {
+        await exec.query(`ALTER TABLE ${table} ALTER COLUMN id RESTART WITH 1`);
+      }
+    });
+    const info = await seedDatabase();
+    console.log(`[seed] fresh demo dataset created (D = ${info.today})`);
+  } else if ((await ownerCount()) > 0) {
+    console.log('[seed] database already contains data — nothing to do.');
+    console.log('[seed] use `npm run seed -- --reset` (database test saja) to wipe and reseed.');
+    await pool.end();
+    return;
+  } else {
+    const info = await seedDatabase();
+    console.log(`[seed] demo dataset created (D = ${info.today})`);
+  }
+
+  console.log(`[seed] demo login: ${DEMO_EMAIL} / ${DEMO_PASSWORD} (local dev/testing only — never show in the UI)`);
+  await pool.end();
+}
+
+main().catch(async (err) => {
+  console.error('[seed] ERROR:', err.message);
+  await pool.end().catch(() => {});
+  process.exit(1);
+});
