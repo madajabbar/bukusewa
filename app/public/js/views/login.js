@@ -2,7 +2,7 @@
    apa pun (kontrak §3.5). Error inline Bahasa Indonesia. */
 
 import { h } from '../ui.js';
-import { friendlyError } from '../api.js';
+import { friendlyError, api } from '../api.js';
 import { login, register } from '../auth.js';
 import { popIntendedPath } from '../api.js';
 import { navigate } from '../router.js';
@@ -109,7 +109,20 @@ export async function loginView(root) {
     }
 
     form.append(errBox);
-    card.append(tabs, form);
+    const googleSlot = h('div', { class: 'google-slot' });
+    card.append(tabs, googleSlot, form);
+    // Tombol Google hanya tampil bila server mengumumkan google_sso=true
+    // (env GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET terisi). Tanpa itu,
+    // halaman persis seperti sebelumnya.
+    api.getConfig().then((cfg) => {
+      if (cfg && cfg.google_sso && googleSlot.isConnected) {
+        googleSlot.append(
+          h('a', { class: 'btn btn-google btn-block', href: '/api/auth/google' },
+            h('span', { html: googleLogo() }), 'Lanjutkan dengan Google'),
+          h('div', { class: 'auth-divider' }, h('span', {}, 'atau pakai email')),
+        );
+      }
+    }).catch(() => { /* config gagal -> tanpa tombol, login email tetap jalan */ });
   }
 
   function showErr(msg) {
@@ -120,8 +133,18 @@ export async function loginView(root) {
 
   altBtn.addEventListener('click', () => setMode(mode === 'login' ? 'register' : 'login'));
   setMode('login');
+  // Kembali dari Google dengan error: kode stabil di hash -> pesan ramah.
+  const errMatch = /[?&]sso_error=([A-Z_]+)/.exec(location.hash || '');
+  if (errMatch) {
+    showErr(friendlyError({ code: errMatch[1] }) || 'Masuk dengan Google gagal. Coba lagi ya.');
+    history.replaceState(null, '', location.pathname + location.search + '#/login');
+  }
 }
 
 function authLogo() {
   return `<span class="brand-mark" style="background:rgba(255,255,255,.14)"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg></span>`;
+}
+
+function googleLogo() {
+  return '<svg width="19" height="19" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 13 4 4 13 4 24s9 20 20 20 20-9 20-20c0-1.3-.1-2.7-.4-3.9z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 8 3l5.7-5.7C34.3 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C36.9 39.2 44 34 44 24c0-1.3-.1-2.7-.4-3.9z"/></svg>';
 }

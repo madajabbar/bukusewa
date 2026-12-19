@@ -1,10 +1,13 @@
 'use strict';
-// POST /api/auth/register, /api/auth/login, /api/auth/logout (contract §6.1–6.3).
+// POST /api/auth/register, /api/auth/login, /api/auth/logout (contract §6.1–6.3)
+// + Google SSO (IOFI-20261219-SSO): GET /google, GET /google/callback,
+// POST /google/exchange — all 404 while Google env is unset (dormant).
 
 const express = require('express');
 const { db, tx } = require('../db');
 const { ApiError, wrap } = require('../errors');
-const { hashPassword, verifyPassword, createSession, deleteSession, ownerPublic } = require('../auth');
+const { hashPassword, verifyPassword, createSession, deleteSession, ownerPublic, seedOwnerDefaults } = require('../auth');
+const google = require('../google');
 const { authRequired, createRateLimiter, LOGIN_WINDOW_MS, LOGIN_MAX_ATTEMPTS, rateLimitError } = require('../middleware');
 const { validationError, requireNonEmptyString, isEmail } = require('../validate');
 const { nowISO } = require('../tz');
@@ -15,12 +18,6 @@ const router = express.Router();
 // recommended-but-not-binding twin — a separate bucket so login testing is unaffected.
 const loginLimiter = createRateLimiter({ max: LOGIN_MAX_ATTEMPTS, windowMs: LOGIN_WINDOW_MS });
 const registerLimiter = createRateLimiter({ max: LOGIN_MAX_ATTEMPTS, windowMs: LOGIN_WINDOW_MS });
-
-const STARTER_ITEMS = [
-  ['Tenda Pesta 4x6 m', 4, 150000],
-  ['Kursi Plastik Merah', 100, 3000],
-  ['Sound System Portable 10 inch', 1, 250000],
-];
 
 // ------------------------------------------------------------- 6.1 register
 router.post('/register', wrap(async (req, res) => {
@@ -49,17 +46,7 @@ router.post('/register', wrap(async (req, res) => {
         [email, passwordHash, '', businessName, now]
       );
       const ownerId = ownerRow.id;
-      await exec.query(
-        "INSERT INTO settings (owner_id, business_name, owner_name, phone, address, bank_account, qris_note) VALUES (?, ?, '', '', '', '', '')",
-        [ownerId, businessName]
-      );
-      for (const [name, qty, price] of STARTER_ITEMS) {
-        await exec.query(
-          `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
-           VALUES (?, ?, ?, ?, 'available', NULL, ?, ?)`,
-          [ownerId, name, qty, price, now, now]
-        );
-      }
+      await seedOwnerDefaults(exec, ownerId, businessName, now);
       const owner = await exec.one('SELECT * FROM owners WHERE id = ?', [ownerId]);
       const token = await createSession(ownerId, exec);
       return { token, owner };
@@ -88,6 +75,50 @@ router.post('/login', wrap(async (req, res) => {
   }
   const token = await createSession(owner.id);
   res.json({ token, owner: ownerPublic(owner) });
+}));
+
+// ---------------------------------------------------------- Google SSO
+// Dormant without GOOGLE_CLIENT_ID + GOOGLE_CLIENT_SECRET: every SSO route
+// answers the uniform 404 and password auth is completely unchanged.
+function ssoDormant(res) {
+  return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Route not found' } });
+}
+
+router.get('/google', wrap(async (req, res) => {
+  if (!google.googleConfigured()) return ssoDormant(res);
+  const state = await google.createState();
+  res.redirect(302, google.buildAuthUrl(req, state));
+}));
+
+router.get('/google/callback', wrap(async (req, res) => {
+  if (!google.googleConfigured()) return ssoDormant(res);
+  // Errors go back to the SPA in the hash fragment (never sent to a server,
+  // never in access logs) as a stable code the login view translates.
+  const fail = (code) => res.redirect(302, `/#/login?sso_error=${code}`);
+  if (req.query.error) return fail('GOOGLE_AUTH_FAILED');
+  const code = typeof req.query.code === 'string' ? req.query.code : '';
+  if (!code || !(await google.consumeState(req.query.state))) {
+    return fail('GOOGLE_AUTH_FAILED');
+  }
+  try {
+    const profile = await google.fetchGoogleProfile(code, google.redirectUri(req));
+    const { owner } = await google.resolveUser(profile);
+    const exchange = await google.createExchange(owner.id);
+    res.setHeader('Set-Cookie', google.exchangeCookie(exchange, req));
+    // No token in the URL: the SPA exchanges the HttpOnly cookie via POST.
+    return res.redirect(302, '/#/login?sso=1');
+  } catch (err) {
+    if (err instanceof ApiError) return fail(err.code);
+    throw err;
+  }
+}));
+
+router.post('/google/exchange', wrap(async (req, res) => {
+  if (!google.googleConfigured()) return ssoDormant(res);
+  const result = await google.consumeExchange(req);
+  res.setHeader('Set-Cookie', google.clearExchangeCookie(req));
+  if (!result) throw new ApiError(401, 'UNAUTHORIZED', 'Invalid or expired token');
+  res.json(result);
 }));
 
 // -------------------------------------------------------------- 6.3 logout

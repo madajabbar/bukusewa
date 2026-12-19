@@ -69,6 +69,15 @@ let r0 = curl('GET', '/api/health');
 check('0a health 200 ok:true (database answers)', r0.status === 200 && r0.json.ok === true, r0.text.slice(0, 200));
 r0 = curl('GET', '/api/config');
 check('0b config 200 + donation_url null when DONATION_URL unset', r0.status === 200 && r0.json.donation_url === null, r0.text.slice(0, 200));
+// Google SSO dorman (IOFI-20261219-SSO): verify server runs WITHOUT Google
+// env, so the flag is false and every SSO route is the uniform 404.
+check('0c config google_sso false when Google env unset', r0.json.google_sso === false, r0.text.slice(0, 200));
+r0 = curl('GET', '/api/auth/google');
+check('0d GET /api/auth/google dormant -> 404 NOT_FOUND', r0.status === 404 && r0.json.error.code === 'NOT_FOUND', r0.text.slice(0, 200));
+r0 = curl('GET', '/api/auth/google/callback?code=x&state=y');
+check('0e GET /api/auth/google/callback dormant -> 404', r0.status === 404 && r0.json.error.code === 'NOT_FOUND', r0.text.slice(0, 200));
+r0 = curl('POST', '/api/auth/google/exchange', { body: {} });
+check('0f POST /api/auth/google/exchange dormant -> 404', r0.status === 404 && r0.json.error.code === 'NOT_FOUND', r0.text.slice(0, 200));
 
 // ---------------------------------------------------------------- auth: register
 let r = curl('POST', '/api/auth/register', { body: { business_name: 'Rental Cahaya Baru', email: `owner${Date.now()}@cahayabaru.id`, password: 'sandirahasia8' } });

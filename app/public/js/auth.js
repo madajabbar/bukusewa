@@ -29,6 +29,16 @@ export async function register(businessName, email, password) {
   return res.owner;
 }
 
+/* Selesaikan login Google: callback server mengarahkan ke #/login?sso=1
+   dengan cookie HttpOnly sekali pakai; tukar di sini jadi sesi normal.
+   Token tidak pernah lewat URL. */
+export async function completeGoogleSso() {
+  const res = await api.googleExchange();
+  setToken(res.token);
+  setOwner(res.owner);
+  return res.owner;
+}
+
 export async function logout() {
   try { await api.logout(); } catch (e) { /* idempotent di sisi klien */ }
   clearToken();

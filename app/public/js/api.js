@@ -47,9 +47,14 @@ const CODE_MESSAGES = {
   ITEM_HAS_ACTIVE_BOOKINGS: 'Barang masih punya sewa aktif dan tidak bisa dihapus.',
   INTERNAL_ERROR: 'Terjadi kesalahan di server. Coba beberapa saat lagi.',
   NETWORK: 'Tidak bisa terhubung ke server. Periksa koneksi internet Anda.',
+  GOOGLE_AUTH_FAILED: 'Masuk dengan Google gagal. Coba lagi ya.',
+  GOOGLE_EMAIL_UNVERIFIED: 'Email Google kamu belum terverifikasi, jadi belum bisa dipakai masuk. Verifikasi dulu di akun Google, atau masuk pakai email + kata sandi.',
+  GOOGLE_ACCOUNT_CONFLICT: 'Email ini sudah tertaut ke akun Google lain. Masuk pakai email + kata sandi saja ya.',
+  GOOGLE_PROFILE_INVALID: 'Data akun Google tidak lengkap. Coba lagi, atau masuk pakai email + kata sandi.',
 };
 
 export function friendlyError(err) {
+  if (err && !(err instanceof ApiError) && err.code && CODE_MESSAGES[err.code]) return CODE_MESSAGES[err.code];
   if (err instanceof ApiError) {
     if (err.code === 'BOOKING_CONFLICT' && err.extra && err.extra.length) return err.message || CODE_MESSAGES.BOOKING_CONFLICT;
     return CODE_MESSAGES[err.code] || err.message || 'Terjadi kesalahan. Coba lagi.';
@@ -102,6 +107,11 @@ export const api = {
   login: (payload) => request('POST', '/api/auth/login', { body: payload }), // { email, password }
   /* 6.3 POST /api/auth/logout */
   logout: () => request('POST', '/api/auth/logout', { body: {} }),
+  /* GET /api/config — flag publik (donasi, Google SSO); tanpa secret */
+  getConfig: () => request('GET', '/api/config'),
+  /* POST /api/auth/google/exchange — tukar cookie HttpOnly sekali pakai
+     dari callback Google menjadi sesi normal { token, owner } */
+  googleExchange: () => request('POST', '/api/auth/google/exchange', { body: {} }),
 
   /* 6.4 GET /api/items?status&q */
   getItems: (query = {}) => request('GET', '/api/items' + qs(query)),
