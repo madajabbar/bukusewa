@@ -20,16 +20,16 @@ function itemShape(row) {
   };
 }
 
-function findOwnedItem(req) {
+async function findOwnedItem(req) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) throw new ApiError(404, 'NOT_FOUND', 'Item not found'); // §8.8 non-integer :id -> 404
-  const row = db.prepare('SELECT * FROM items WHERE id = ? AND owner_id = ?').get(id, req.ownerId);
+  const row = await db.one('SELECT * FROM items WHERE id = ? AND owner_id = ?', [id, req.ownerId]);
   if (!row) throw new ApiError(404, 'NOT_FOUND', 'Item not found'); // cross-owner -> 404, never 403 (§3.4)
   return row;
 }
 
 // ----------------------------------------------------------------- 6.4 list
-router.get('/', wrap((req, res) => {
+router.get('/', wrap(async (req, res) => {
   const where = ['owner_id = ?'];
   const params = [req.ownerId];
 
@@ -47,14 +47,12 @@ router.get('/', wrap((req, res) => {
     params.push(`%${likeEscape(q).toLowerCase()}%`);
   }
 
-  const rows = db
-    .prepare(`SELECT * FROM items WHERE ${where.join(' AND ')} ORDER BY id ASC`)
-    .all(...params);
+  const rows = await db.all(`SELECT * FROM items WHERE ${where.join(' AND ')} ORDER BY id ASC`, params);
   res.json({ items: rows.map(itemShape) });
 }));
 
 // ---------------------------------------------------------------- 6.5 create
-router.post('/', wrap((req, res) => {
+router.post('/', wrap(async (req, res) => {
   const body = req.body || {};
   const name = requireNonEmptyString(body, 'name', 'name');
   const quantityTotal = requireInt(body, 'quantity_total', 'quantity_total', { min: 1 });
@@ -62,19 +60,18 @@ router.post('/', wrap((req, res) => {
   const notes = optionalString(body, 'notes');
 
   const now = nowISO();
-  const info = db
-    .prepare(
-      `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'available', ?, ?, ?)`
-    )
-    .run(req.ownerId, name, quantityTotal, pricePerDay, notes, now, now);
-  const row = db.prepare('SELECT * FROM items WHERE id = ?').get(info.lastInsertRowid);
+  const inserted = await db.one(
+    `INSERT INTO items (owner_id, name, quantity_total, price_per_day, status, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'available', ?, ?, ?) RETURNING id`,
+    [req.ownerId, name, quantityTotal, pricePerDay, notes, now, now]
+  );
+  const row = await db.one('SELECT * FROM items WHERE id = ?', [inserted.id]);
   res.status(201).json(itemShape(row));
 }));
 
 // ---------------------------------------------------------------- 6.6 update
-router.put('/:id', wrap((req, res) => {
-  const item = findOwnedItem(req);
+router.put('/:id', wrap(async (req, res) => {
+  const item = await findOwnedItem(req);
   const body = req.body || {};
 
   const next = {
@@ -103,25 +100,28 @@ router.put('/:id', wrap((req, res) => {
     next.status = body.status;
   }
 
-  db.prepare(
+  await db.query(
     `UPDATE items SET name = ?, quantity_total = ?, price_per_day = ?, status = ?, notes = ?, updated_at = ?
-      WHERE id = ? AND owner_id = ?`
-  ).run(next.name, next.quantity_total, next.price_per_day, next.status, next.notes, nowISO(), item.id, req.ownerId);
+      WHERE id = ? AND owner_id = ?`,
+    [next.name, next.quantity_total, next.price_per_day, next.status, next.notes, nowISO(), item.id, req.ownerId]
+  );
 
-  res.json(itemShape(db.prepare('SELECT * FROM items WHERE id = ?').get(item.id)));
+  res.json(itemShape(await db.one('SELECT * FROM items WHERE id = ?', [item.id])));
 }));
 
 // ---------------------------------------------------------------- 6.7 delete
-router.delete('/:id', wrap((req, res) => {
-  const item = findOwnedItem(req);
-  const active = db
-    .prepare("SELECT COUNT(*) AS n FROM bookings WHERE owner_id = ? AND item_id = ? AND status = 'booked'")
-    .get(req.ownerId, item.id).n;
+router.delete('/:id', wrap(async (req, res) => {
+  const item = await findOwnedItem(req);
+  const active = (await db.one(
+    "SELECT COUNT(*) AS n FROM bookings WHERE owner_id = ? AND item_id = ? AND status = 'booked'",
+    [req.ownerId, item.id]
+  )).n;
   if (active > 0) {
     throw new ApiError(409, 'ITEM_HAS_ACTIVE_BOOKINGS', 'Item still has active bookings');
   }
-  // Historical (returned/cancelled) bookings keep item_name and an inert item_id (FKs unenforced; see db.js).
-  db.prepare('DELETE FROM items WHERE id = ? AND owner_id = ?').run(item.id, req.ownerId);
+  // Historical (returned/cancelled) bookings keep item_name and an inert item_id
+  // (bookings.item_id deliberately has no FK; see db.js).
+  await db.query('DELETE FROM items WHERE id = ? AND owner_id = ?', [item.id, req.ownerId]);
   res.json({ ok: true });
 }));
 

@@ -1,19 +1,21 @@
 {
   "name": "bukusewa-backend",
   "version": "1.0.0",
-  "description": "BukuSewa MVP backend - multi-tenant booking/inventory/invoice system for small goods-rental businesses",
+  "description": "BukuSewa \u2014 multi-tenant booking/inventory/invoice system for small goods-rental businesses (Express + Neon Postgres, Vercel-ready)",
   "main": "server.js",
   "type": "commonjs",
   "scripts": {
     "start": "node server.js",
-    "seed": "node scripts/seed.js"
+    "seed": "node scripts/seed.js",
+    "verify": "node scripts/verify.js",
+    "verify:concurrency": "node scripts/verify-concurrency.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
     "bcryptjs": "^3.0.2",
-    "better-sqlite3": "^12.4.1",
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
   }
 }

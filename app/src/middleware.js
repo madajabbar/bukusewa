@@ -9,24 +9,26 @@ const { THIRTY_DAYS_MS } = require('./auth');
 
 // Resolves owner_id from the Bearer token and attaches it to req.
 // Missing/malformed/unknown/expired token -> 401 UNAUTHORIZED (contract §2).
-function authRequired(req, res, next) {
+async function authRequired(req, res, next) {
+  try {
   const header = req.headers.authorization || '';
   const match = /^Bearer\s+(.+)$/.exec(header);
   const token = match ? match[1].trim() : null;
   if (!token) {
     return next(new ApiError(401, 'UNAUTHORIZED', 'Missing or invalid Authorization header'));
   }
-  const session = db.prepare('SELECT token, owner_id, created_at FROM sessions WHERE token = ?').get(token);
+  const session = await db.one('SELECT token, owner_id, created_at FROM sessions WHERE token = ?', [token]);
   if (!session) {
     return next(new ApiError(401, 'UNAUTHORIZED', 'Invalid or expired token'));
   }
   if (Date.now() - Date.parse(session.created_at) > THIRTY_DAYS_MS) {
-    db.prepare('DELETE FROM sessions WHERE token = ?').run(token); // §3.2: expired rows are deleted on access
+    await db.query('DELETE FROM sessions WHERE token = ?', [token]); // §3.2: expired rows are deleted on access
     return next(new ApiError(401, 'UNAUTHORIZED', 'Session expired'));
   }
   req.ownerId = session.owner_id;
   req.token = token;
   next();
+  } catch (err) { next(err); }
 }
 
 // --------------------------------------------------------- rate limiter

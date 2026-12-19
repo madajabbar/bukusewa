@@ -17,16 +17,17 @@ function verifyPassword(plain, hash) {
   return bcrypt.compareSync(plain, hash);
 }
 
-const insertSessionStmt = db.prepare('INSERT INTO sessions (token, owner_id, created_at) VALUES (?, ?, ?)');
-
-function createSession(ownerId) {
+// `exec` lets registration create the session inside its transaction.
+async function createSession(ownerId, exec = db) {
   const token = crypto.randomBytes(32).toString('hex');
-  insertSessionStmt.run(token, ownerId, nowISO());
+  await exec.query('INSERT INTO sessions (token, owner_id, created_at) VALUES (?, ?, ?)', [
+    token, ownerId, nowISO(),
+  ]);
   return token;
 }
 
-function deleteSession(token) {
-  db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+async function deleteSession(token) {
+  await db.query('DELETE FROM sessions WHERE token = ?', [token]);
 }
 
 function ownerPublic(row) {
