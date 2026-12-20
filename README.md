@@ -68,3 +68,7 @@ docs/
 Anti-bentrok dua lapis (cek live + penolakan server dalam satu transaksi Postgres dengan kunci baris item), multi-tenant (isolasi owner, 404 lintas-akun), siklus pembayaran DP/void dengan komputasi ulang status, nota `wa.me` ternormalisasi (08… → 62…), export JSON, rate-limit login, kedaluwarsa sesi 30 hari, semua tanggal di zona WIB.
 
 Catatan terbuka (dari QA/advisor): tampilan mobile sudah diverifikasi di viewport 375×812 (13 Nov 2026) — satu bug layout ditemukan (BUG-08, sidebar ganda) dan diperbaiki; cek kilat di HP fisik tetap disarankan sebelum demo ke pengguna pertama.
+
+## Lisensi
+
+BukuSewa adalah perangkat lunak bebas berlisensi [GNU AGPL-3.0](LICENSE). Situs live: https://bukusewa.akusedang.online — gratis dipakai, donasi sukarela lewat tombol donasi bila terpasang (env `DONATION_URL`).
